@@ -1,0 +1,235 @@
+{
+  "name": "My workflow 5 (patched)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -380,
+        0
+      ],
+      "id": "c9574ca9-44bc-4de1-a7ee-d70243f49b34",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "limit": 5,
+        "simple": false,
+        "filters": {},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -180,
+        0
+      ],
+      "id": "baed4523-69bc-4511-8de1-823dcf83c0f4",
+      "name": "Gmail",
+      "webhookId": "5ad57c49-bf3a-4b81-ac9e-83a94a0fba3d"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Güvenli Gmail parser\n\nfunction b64uToUtf8(data) {\n  if (!data) return '';\n  const b64 = data.replace(/-/g, '+').replace(/_/g, '/');\n  const pad = b64.length % 4;\n  return Buffer.from(b64 + (pad ? '='.repeat(4 - pad) : ''), 'base64').toString('utf8');\n}\n\nfunction extractBody(payload) {\n  if (!payload) return '';\n  if (payload.body?.data) return b64uToUtf8(payload.body.data);\n\n  if (Array.isArray(payload.parts)) {\n    const plain = payload.parts.find(p => p.mimeType === 'text/plain' && p.body?.data);\n    if (plain) return b64uToUtf8(plain.body.data);\n\n    const html = payload.parts.find(p => p.mimeType === 'text/html' && p.body?.data);\n    if (html) {\n      const raw = b64uToUtf8(html.body.data);\n      return raw.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();\n    }\n    for (const part of payload.parts) {\n      const inner = extractBody(part);\n      if (inner) return inner;\n    }\n  }\n  return '';\n}\n\nreturn items.map(item => {\n  const msg = item.json?.data || item.json || {};\n  const payload = msg.payload || {};\n  const headers = Array.isArray(payload.headers) ? payload.headers : [];\n  const getHeader = (name) =>\n    headers.find(h => String(h.name || '').toLowerCase() === name.toLowerCase())?.value || '';\n\n  return {\n    json: {\n      id: msg.id || item.json.id || '',\n      threadId: msg.threadId || item.json.threadId || '',\n      from: getHeader('From'),\n      to: getHeader('To'),\n      subject: getHeader('Subject'),\n      date: getHeader('Date'),\n      snippet: msg.snippet || '',\n      body: extractBody(payload),\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        40,
+        0
+      ],
+      "id": "34d40082-353e-4c01-b0c7-3bb2279ac49c",
+      "name": "Code"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:11434/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"model\": \"llama3\",\n  \"prompt\": \"Sadece şu formatta tek satır JSON döndür:\\n{\\\"needs_reply\\\": true|false, \\\"label\\\": \\\"Cevap Gerekli\\\"|\\\"İşlem Yok\\\", \\\"reason\\\": \\\"kısa açıklama\\\"}\\n\\nKurallar:\\n- Alıcıdan eylem/cevap isteyen soru, talep, eksik bilgi, tarih onayı, fatura/onay bekleyen durumlar => needs_reply:true, label:\\\"Cevap Gerekli\\\".\\n- Bilgilendirme, spam, otomatik bildirim ve eylem gerektirmeyenler => needs_reply:false, label:\\\"İşlem Yok\\\".\\n- Sadece JSON yaz, başka metin yazma.\\n\\nE-posta metni:\\n\\\"\\\"\\\"{{$json[\\\"body\\\"]}}\\\"\\\"\\\"\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0\n  }\n}\n"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "id": "a62a4143-1e52-447a-8b94-8696b4bbfa9b",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const raw = item.json.response || item.json.text || '';\n  let parsed = { needs_reply: false, label: 'İşlem Yok', reason: 'no-parse' };\n\n  try {\n    parsed = JSON.parse(raw.trim());\n  } catch (e) {\n    const need = /cevap\\s*gerekli/i.test(raw);\n    parsed = { needs_reply: need, label: need ? 'Cevap Gerekli' : 'İşlem Yok', reason: raw.slice(0, 180) };\n  }\n\n  const prev = item.json;\n  return {\n    json: {\n      id: prev.id || '',\n      threadId: prev.threadId || '',\n      subject: prev.subject || '',\n      body: prev.body || '',\n      from: prev.from || '',\n      to: prev.to || '',\n      snippet: prev.snippet || '',\n      needs_reply: Boolean(parsed.needs_reply),\n      label_ai: parsed.label || (parsed.needs_reply ? 'Cevap Gerekli' : 'İşlem Yok'),\n      reason: parsed.reason || ''\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "e511c796-38ab-41e8-a78b-dbc2b68dfeda",
+      "name": "Code1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{$json[\"needs_reply\"]}}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ],
+      "id": "cf7cdedb-50cd-43be-bbd1-5bd1f45444a4",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{$json[\"id\"]}}",
+        "labelIds": [
+          "Label_3829327931704485690"
+        ]
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        -120
+      ],
+      "id": "c28eda8e-2d0a-4054-88d2-310c50419a1a",
+      "name": "Gmail1"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{$json[\"id\"]}}",
+        "labelIds": [
+          "Label_1214693600592369378"
+        ]
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        920,
+        100
+      ],
+      "id": "6ff14449-6e55-440c-8fd1-f3a69515bb76",
+      "name": "Gmail2"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Gmail1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "id": "gDKFiRo5eNozWDlA",
+  "tags": []
+}
